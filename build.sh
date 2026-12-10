@@ -26,7 +26,7 @@ mods=$(find "$W/kernel" -type d -path "*/lib/modules/$rel" -print -quit)
 mkdir -p "$W/initrd/lib/modules"
 cp -a "$mods" "$W/initrd/lib/modules/"
 depmod -b "$W/initrd" "$rel"
-bash "$R/make-udebs.sh" "$mods" "$rel" "$W/tree/asahi-udebs"
+python3 "$R/integrate-udebs.py" "$W/tree" "$W/initrd" "$mods" "$rel"
 cp "$W/kernel/boot/vmlinuz-$rel" "$(dirname "$init")/vmlinuz"
 # Keep installer module loading independent of the stock module tree.
 for module in nvme apple-nvme xhci-hcd xhci-pci usb-storage uas ext4 btrfs vfat brcmfmac; do
@@ -85,7 +85,8 @@ xorriso -abort_on SORRY -indev "$W/$iso" -outdev "$W/remastered.iso" \
   -map "$init" "$iso_init" \
   -map "$(dirname "$init")/vmlinuz" "$(dirname "$iso_init")/vmlinuz" \
   -map "$W/tree/asahi" /asahi \
-  -map "$W/tree/asahi-udebs" /asahi-udebs \
+  -map "$W/tree/pool/main/a/asahi-installer-kernel" /pool/main/a/asahi-installer-kernel \
+  -map "$W/tree/dists" /dists \
   -map "$W/tree/md5sum.txt" /md5sum.txt \
   -boot_image any replay
 xorriso -indev "$W/remastered.iso" -report_el_torito plain -report_system_area plain > output/boot-report.txt 2>&1
@@ -101,6 +102,8 @@ xorriso -osirrox on -indev "$W/remastered.iso" \
 echo "Verifying embedded kernel and initramfs"
 cmp "$init" "$W/verify/initrd.gz"
 cmp "$(dirname "$init")/vmlinuz" "$W/verify/vmlinuz"
+xorriso -osirrox on -indev "$W/remastered.iso" -extract /dists "$W/verify/dists" -extract /pool/main/a/asahi-installer-kernel "$W/verify/udebs"
+python3 "$R/verify-udebs.py" "$W/verify" "$rel"
 echo "Compressing installer image"
 image=output/debian-trixie-asahi-arm64.img.xz
 xz -v -T2 -3 -c "$W/remastered.iso" > "$image.partial" &
