@@ -19,3 +19,6 @@ Target package installation, initramfs validation, offline GRUB binaries, and a 
 
 ## v6 experimental
 Installer kernel udebs are now indexed in the standard DVD package pool. Module category packages depend on a shared full module bundle rather than duplicating modules. Modified DVD Release metadata is unsigned; local installer trust is explicitly enabled. This is not a production signed distribution. The final ISO is checked for the indexed kernel and package hashes. Full ARM64 CI and physical installer testing are still required; category aliases do not reproduce all upstream module grouping semantics. Existing target and firmware limitations from v5 remain.
+
+## v7
+Generate kernel udebs even when the DVD index has no stock kernel-image udeb. Synthetic no-stock-index test passed; full ARM64 and hardware testing pending. Category packages share one module payload.

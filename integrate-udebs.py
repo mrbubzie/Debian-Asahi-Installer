@@ -8,33 +8,38 @@ indexes=list(root.glob('dists/**/debian-installer/binary-arm64/Packages.gz'))
 if not indexes: raise SystemExit('No installer package index found')
 # Discover stock ABI names from the actual DVD, not a hardcoded Debian release.
 allblocks=[b for p in indexes for b in blocks(gzip.decompress(p.read_bytes()).decode())]
-abis={field(b,'Package')[13:-3] for b in allblocks if field(b,'Package').startswith('kernel-image-') and field(b,'Package').endswith('-di')}
-if not abis: raise SystemExit('No stock kernel-image udebs found')
+status=initrd/'var/lib/dpkg/status'
+embedded=blocks(status.read_text()) if status.exists() else []
+# DVD media can omit the kernel-image udeb because the kernel is already booted.
+# Recover ABI-qualified module names from both the index and embedded status.
+stock=allblocks+embedded
 rename={}
-for b in allblocks:
- n=field(b,'Package')
- for abi in abis:
-  if n.endswith('-'+abi+'-di'): rename[n]=n.replace('-'+abi+'-di','-'+rel+'-di')
+pattern=re.compile(r'^(kernel-image|.+-modules)-([0-9].*)-di$')
+for b in stock:
+ n=field(b,'Package'); m=pattern.fullmatch(n)
+ if m: rename[n]=m.group(1)+'-'+rel+'-di'
 core='kernel-image-'+rel+'-di'
-if core not in rename.values(): raise SystemExit('Missing kernel package mapping')
+categories={'crypto-modules','ext2-modules','ext4-modules','btrfs-modules','fat-modules','usb-modules','usb-storage-modules','scsi-modules','sata-modules','nvme-modules','nic-modules','nic-wireless-modules','input-modules','md-modules','dm-modules','fs-core-modules','fs-secondary-modules','loop-modules'}
+names=set(rename.values()) | {core} | {n+'-'+rel+'-di' for n in categories}
+print('Discovered stock module mappings:',len(rename),'; generating',len(names),'packages')
 pool=root/'pool/main/a/asahi-installer-kernel'; pool.mkdir(parents=True,exist_ok=True)
 new={}
-for name in sorted(set(rename.values())):
+for name in sorted(names):
  with tempfile.TemporaryDirectory() as d:
   p=P.Path(d); (p/'DEBIAN').mkdir()
   control=f'Package: {name}\nVersion: 1\nArchitecture: arm64\nSection: debian-installer\nPriority: optional\nPackage-Type: udeb\nMaintainer: Asahi local build <root@localhost>\nDescription: Asahi installer module bundle ({name})\n'
   if name==core:
    dest=p/'lib/modules'/rel; dest.parent.mkdir(parents=True); shutil.copytree(mods,dest,symlinks=True)
-  else: control+=f'Depends: {core} (= 1)\n'
+  else: control+=f'Depends: {core} (= 1)\nProvides: {name[:-len(rel)-4]}\n'
   (p/'DEBIAN/control').write_text(control)
   subprocess.run(['dpkg-deb','--root-owner-group','--build',str(p),str(pool/(name+'_1_arm64.udeb'))],check=True)
 scan=subprocess.check_output(['dpkg-scanpackages','-t','udeb',str(pool.relative_to(root)),'/dev/null'],cwd=root,text=True)
 new={field(b,'Package'):b for b in blocks(scan)}
-assert set(new)==set(rename.values())
+assert set(new)==names
 for p in indexes:
- old=blocks(gzip.decompress(p.read_bytes()).decode()); names={rename[field(b,'Package')] for b in old if field(b,'Package') in rename}
+ old=blocks(gzip.decompress(p.read_bytes()).decode())
  result=[b for b in old if field(b,'Package') not in rename and field(b,'Package') not in ('systemd-boot-installer','grub-installer')]
- result.extend(new[n] for n in sorted(names)); data=('\n\n'.join(result)+'\n').encode()
+ result.extend(new[n] for n in sorted(new)); data=('\n\n'.join(result)+'\n').encode()
  for suffix in ('','.gz','.xz'):
   q=p.with_name('Packages'+suffix)
   if suffix=='.gz': q.write_bytes(gzip.compress(data,mtime=0))
