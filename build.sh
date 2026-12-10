@@ -26,6 +26,7 @@ mods=$(find "$W/kernel" -type d -path "*/lib/modules/$rel" -print -quit)
 mkdir -p "$W/initrd/lib/modules"
 cp -a "$mods" "$W/initrd/lib/modules/"
 depmod -b "$W/initrd" "$rel"
+bash "$R/make-udebs.sh" "$mods" "$rel" "$W/tree/asahi-udebs"
 cp "$W/kernel/boot/vmlinuz-$rel" "$(dirname "$init")/vmlinuz"
 # Keep installer module loading independent of the stock module tree.
 for module in nvme apple-nvme xhci-hcd xhci-pci usb-storage uas ext4 btrfs vfat brcmfmac; do
@@ -44,9 +45,10 @@ cp -a lts/. "$W/root/asahi/"
 printf 'deb [trusted=yes] file:/asahi ./\n' > "$W/root/etc/apt/sources.list.d/asahi.list"
 printf '#!/bin/sh\nexit 101\n' > "$W/root/usr/sbin/policy-rc.d"
 chmod +x "$W/root/usr/sbin/policy-rc.d"
+(cd "$W/root/asahi"; dpkg-scanpackages --multiversion . /dev/null > Packages; gzip -kf Packages)
 chroot "$W/root" apt-get update
 mapfile -t pkgs < <(for p in lts/*.deb; do dpkg-deb -f "$p" Package; done)
-chroot "$W/root" apt-get -y --download-only --no-install-recommends install "${pkgs[@]}" network-manager wpasupplicant grub-efi-arm64 initramfs-tools sudo iw
+chroot "$W/root" apt-get -y --download-only --no-install-recommends install "${pkgs[@]}" network-manager wpasupplicant grub-efi-arm64-bin grub2-common initramfs-tools sudo iw
 mkdir -p "$W/tree/asahi/extra"
 find "$W/root/var/cache/apt/archives" -maxdepth 1 -name '*.deb' -exec cp -t "$W/tree/asahi/extra/" {} +
 # Build a flat repository including both artifact and additional packages.
@@ -59,10 +61,20 @@ find "$W/root/etc/apt/sources.list.d" -maxdepth 1 -type f ! -name asahi.list -ex
 rm -f "$W/root/etc/apt/sources.list"
 rm -rf "$W/root/var/lib/apt/lists/"* "$W/root/var/cache/apt/archives/"*.deb
 unshare -n chroot "$W/root" apt-get update
-unshare -n chroot "$W/root" apt-get -y --no-install-recommends install "${pkgs[@]}" network-manager wpasupplicant grub-efi-arm64 initramfs-tools sudo iw
+unshare -n chroot "$W/root" apt-get -y --no-install-recommends install "${pkgs[@]}" network-manager wpasupplicant grub-efi-arm64-bin grub2-common initramfs-tools sudo iw
 [[ -z $(chroot "$W/root" dpkg --audit) ]]
+test -s "$W/root/boot/vmlinuz-$rel"
+test -d "$W/root/lib/modules/$rel"
+chroot "$W/root" update-initramfs -c -k "$rel" || test -s "$W/root/boot/initrd.img-$rel"
+test -s "$W/root/boot/initrd.img-$rel"
+test -f "$W/root/usr/lib/grub/arm64-efi/modinfo.sh"
 cp preseed.cfg "$W/initrd/preseed.cfg"
-cp late.sh "$W/tree/asahi/late.sh"
+cp late.sh target.sh early.sh "$W/tree/asahi/"
+mkdir -p "$W/initrd/usr/lib/base-installer.d"
+cp early.sh "$W/initrd/usr/lib/base-installer.d/99asahi-target"
+chmod +x "$W/initrd/usr/lib/base-installer.d/99asahi-target"
+# Remove bootloader installer components from the menu by marking them non-menu in embedded status.
+python3 "$R/installer-status.py" "$W/initrd"
 (cd "$W/initrd"; find . -print0 | cpio --null -o -H newc | gzip -1 > "$init")
 # Reuse the official ISO boot records and EFI image.
 (cd "$W/tree"; rm -f md5sum.txt; find . -type f ! -name md5sum.txt -print0 | xargs -0 md5sum > md5sum.txt)
@@ -73,6 +85,7 @@ xorriso -abort_on SORRY -indev "$W/$iso" -outdev "$W/remastered.iso" \
   -map "$init" "$iso_init" \
   -map "$(dirname "$init")/vmlinuz" "$(dirname "$iso_init")/vmlinuz" \
   -map "$W/tree/asahi" /asahi \
+  -map "$W/tree/asahi-udebs" /asahi-udebs \
   -map "$W/tree/md5sum.txt" /md5sum.txt \
   -boot_image any replay
 xorriso -indev "$W/remastered.iso" -report_el_torito plain -report_system_area plain > output/boot-report.txt 2>&1

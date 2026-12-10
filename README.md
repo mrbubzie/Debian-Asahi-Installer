@@ -13,3 +13,6 @@ Map only changed files into the original ISO, preserving imported EFI boot nodes
 
 ## v4
 Compression progress, XZ integrity and explicit image/checksum gates before upload. The previous missing artifact cause remains unconfirmed.
+
+## v5 experimental repair
+Target package installation, initramfs validation, offline GRUB binaries, and a guarded fallback EFI install are added. Select the existing Asahi ESP manually without formatting; the fallback EFI executable is backed up before replacement. Firmware import supports an existing vendorfw/firmware.tar or firmware.tar.gz only; other formats and installer-time Wi-Fi are not implemented. The generated ABI-specific aggregate udeb is staged separately and is not integrated into anna's stock package index; stock module warnings can persist. Bootloader skip handling and the base-installer hook require hardware testing. Do not use on a production disk. No full ARM64 build or installation was executed during authoring.

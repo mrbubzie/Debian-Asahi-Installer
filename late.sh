@@ -1,15 +1,16 @@
 #!/bin/sh
 set -eu
-# No automatic partitioning or bootloader writes. Target ESP must be chosen manually.
-mkdir -p /target/opt/asahi-offline
-cp -a /cdrom/asahi/. /target/opt/asahi-offline/
-printf 'deb [trusted=yes] file:/opt/asahi-offline ./\n' > /target/etc/apt/sources.list.d/asahi-offline.list
-opts='-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/asahi-offline.list -o Dir::Etc::sourceparts=-'
-in-target apt-get $opts update
-set --
-for p in /target/opt/asahi-offline/*.deb; do
-  set -- "$@" "$(in-target dpkg-deb -f "${p#/target}" Package)"
-done
-in-target apt-get $opts -y --no-install-recommends install "$@" network-manager wpasupplicant grub-efi-arm64 initramfs-tools sudo iw
-in-target systemctl enable NetworkManager
-# Intentionally do not flash m1n1 or write an EFI loader automatically.
+/bin/sh /cdrom/asahi/target.sh
+# Refuse to write an unmounted ESP or one without existing Asahi infrastructure.
+grep -q ' /target/boot/efi ' /proc/mounts
+test -d /target/boot/efi/m1n1
+# Preserve existing fallback loader; require explicit manual replacement if occupied.
+esp=/target/boot/efi
+mkdir -p "$esp/EFI/BOOT"
+if [ -f "$esp/EFI/BOOT/BOOTAA64.EFI" ] && [ ! -f "$esp/EFI/BOOT/BOOTAA64.EFI.pre-debian" ]; then
+  cp "$esp/EFI/BOOT/BOOTAA64.EFI" "$esp/EFI/BOOT/BOOTAA64.EFI.pre-debian"
+fi
+in-target grub-install --target=arm64-efi --efi-directory=/boot/efi --bootloader-id=debian --no-nvram --removable
+in-target grub-mkconfig -o /boot/grub/grub.cfg
+test -s "$esp/EFI/BOOT/BOOTAA64.EFI"
+test -s /target/boot/grub/grub.cfg
