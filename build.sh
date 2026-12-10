@@ -66,9 +66,27 @@ cp late.sh "$W/tree/asahi/late.sh"
 (cd "$W/initrd"; find . -print0 | cpio --null -o -H newc | gzip -1 > "$init")
 # Reuse the official ISO boot records and EFI image.
 (cd "$W/tree"; rm -f md5sum.txt; find . -type f ! -name md5sum.txt -print0 | xargs -0 md5sum > md5sum.txt)
-xorriso -indev "$W/$iso" -outdev "$W/remastered.iso" -map "$W/tree" / -boot_image any replay
-xorriso -indev "$W/remastered.iso" -report_el_torito plain > output/boot-report.txt
-xorriso -indev "$W/remastered.iso" -report_system_area plain >> output/boot-report.txt
+# Keep the imported boot image nodes intact: never replace the ISO root.
+xorriso -indev "$W/$iso" -report_el_torito plain -report_system_area plain > output/original-boot-report.txt 2>&1
+iso_init=${init#"$W/tree"}
+xorriso -abort_on SORRY -indev "$W/$iso" -outdev "$W/remastered.iso" \
+  -map "$init" "$iso_init" \
+  -map "$(dirname "$init")/vmlinuz" "$(dirname "$iso_init")/vmlinuz" \
+  -map "$W/tree/asahi" /asahi \
+  -map "$W/tree/md5sum.txt" /md5sum.txt \
+  -boot_image any replay
+xorriso -indev "$W/remastered.iso" -report_el_torito plain -report_system_area plain > output/boot-report.txt 2>&1
+# Require a bootable EFI entry and preserve an EFI MBR partition if present.
+grep -Eq 'El Torito boot img *: *[0-9]+ +UEFI +y ' output/boot-report.txt
+if grep -Eq 'MBR partition *:.*0xef' output/original-boot-report.txt; then
+  grep -Eq 'MBR partition *:.*0xef' output/boot-report.txt
+fi
+mkdir -p "$W/verify"
+xorriso -osirrox on -indev "$W/remastered.iso" \
+  -extract "$iso_init" "$W/verify/initrd.gz" \
+  -extract "$(dirname "$iso_init")/vmlinuz" "$W/verify/vmlinuz"
+cmp "$init" "$W/verify/initrd.gz"
+cmp "$(dirname "$init")/vmlinuz" "$W/verify/vmlinuz"
 xz -T2 -3 -c "$W/remastered.iso" > output/debian-trixie-asahi-arm64.img.xz
 cp lts-run.txt output/
-(cd output; sha256sum *.img.xz lts-run.txt boot-report.txt > SHA256SUMS)
+(cd output; sha256sum *.img.xz lts-run.txt boot-report.txt original-boot-report.txt > SHA256SUMS)

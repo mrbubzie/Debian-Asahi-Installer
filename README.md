@@ -7,3 +7,6 @@ IMPORTANT: this is not a validated installer. Debian Installer kernel udebs are 
 
 ## CI v2
 All image construction runs on the native ARM64 GitHub runner. Set repository Actions secret LTS_ARTIFACT_TOKEN to a fine-grained token with Actions read access to mrbubzie/Asahi-LTS if the default token cannot download cross-repository artifacts. No local build is required. CI now performs an actual network-isolated target package install before image creation and records boot metadata. This does not test Debian Installer itself. Stock kernel udebs remain incompatible with the replacement kernel; installer component loading and actual boot/install are not validated. Manual target EFI setup is still required; do not overwrite Apple boot partitions. The official DVD remaster is installer media, not a live desktop or a verified USB-hybrid image. Proprietary firmware is not included. 
+
+### v3 ISO remaster correction
+Map only changed files into the original ISO, preserving imported EFI boot nodes. Fail on xorriso SORRY, verify the EFI boot entry and compare the embedded kernel/initramfs. Original and new boot reports are published. Hardware boot remains untested.
