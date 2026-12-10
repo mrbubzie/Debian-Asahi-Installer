@@ -46,7 +46,16 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - name: Require completed installer image
+        run: |
+          set -euo pipefail
+          cd output
+          test -s debian-trixie-asahi-arm64.img.xz
+          sha256sum -c SHA256SUMS
+          ls -lh
+
+      - name: Upload installer image
+        uses: actions/upload-artifact@v4
         with:
           name: debian-trixie-asahi-installer-arm64
           path: output/
