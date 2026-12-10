@@ -1,0 +1,74 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+[[ $(uname -m) == aarch64 ]]
+R=$PWD; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p output "$W/tree" "$W/kernel" "$W/initrd"
+base=https://cdimage.debian.org/debian-cd/current/arm64/iso-dvd
+curl -fsSL --retry 3 "$base/SHA256SUMS" -o "$W/sums"
+iso=$(awk '$2 ~ /^debian-13\..*-arm64-DVD-1\.iso$/ {print $2; exit}' "$W/sums")
+test -n "$iso"
+curl -fL --retry 3 "$base/$iso" -o "$W/$iso"
+(cd "$W"; grep -F "  $iso" sums | sha256sum -c -)
+xorriso -osirrox on -indev "$W/$iso" -extract / "$W/tree"
+chmod -R u+w "$W/tree"
+mapfile -t kernels < <(find lts -maxdepth 1 -name 'linux-image-*-asahi-lts-*.deb')
+[[ ${#kernels[@]} == 1 ]]
+dpkg-deb -x "${kernels[0]}" "$W/kernel"
+rel=$(basename "$(find "$W/kernel/boot" -name 'vmlinuz-*' -print -quit)"); rel=${rel#vmlinuz-}
+test -d "$W/kernel/lib/modules/$rel" || test -d "$W/kernel/usr/lib/modules/$rel"
+# Preserve official installer userspace; replace its boot kernel and module tree.
+init=$(find "$W/tree" -path '*/install.a64/initrd.gz' -print -quit)
+test -n "$init"
+(cd "$W/initrd"; gzip -dc "$init" | cpio -idmu --no-absolute-filenames)
+rm -rf "$W/initrd/lib/modules" "$W/initrd/usr/lib/modules"
+mods=$(find "$W/kernel" -type d -path "*/lib/modules/$rel" -print -quit)
+mkdir -p "$W/initrd/lib/modules"
+cp -a "$mods" "$W/initrd/lib/modules/"
+depmod -b "$W/initrd" "$rel"
+cp "$W/kernel/boot/vmlinuz-$rel" "$(dirname "$init")/vmlinuz"
+# Keep installer module loading independent of the stock module tree.
+for module in nvme apple-nvme xhci-hcd xhci-pci usb-storage uas ext4 btrfs vfat brcmfmac; do
+  if modinfo -b "$W/initrd" -k "$rel" "$module" >/dev/null 2>&1; then
+    printf '%s\n' "$module" >> "$W/initrd/etc/modules"
+  fi
+done
+mkdir -p "$W/tree/asahi"
+cp -a lts/. "$W/tree/asahi/"
+rm -f "$W/tree/asahi/SHA256SUMS"
+cp lts-run.txt "$W/tree/asahi/"
+# Download additional runtime packages against a clean Trixie base.
+debootstrap --variant=minbase --arch=arm64 trixie "$W/root" https://deb.debian.org/debian
+mkdir -p "$W/root/asahi"
+cp -a lts/. "$W/root/asahi/"
+printf 'deb [trusted=yes] file:/asahi ./\n' > "$W/root/etc/apt/sources.list.d/asahi.list"
+printf '#!/bin/sh\nexit 101\n' > "$W/root/usr/sbin/policy-rc.d"
+chmod +x "$W/root/usr/sbin/policy-rc.d"
+chroot "$W/root" apt-get update
+mapfile -t pkgs < <(for p in lts/*.deb; do dpkg-deb -f "$p" Package; done)
+chroot "$W/root" apt-get -y --download-only --no-install-recommends install "${pkgs[@]}" network-manager wpasupplicant grub-efi-arm64 initramfs-tools sudo iw
+mkdir -p "$W/tree/asahi/extra"
+find "$W/root/var/cache/apt/archives" -maxdepth 1 -name '*.deb' -exec cp -t "$W/tree/asahi/extra/" {} +
+# Build a flat repository including both artifact and additional packages.
+(cd "$W/tree/asahi"; rm -f Packages Packages.gz; dpkg-scanpackages --multiversion . /dev/null > Packages; gzip -k Packages)
+# Test the complete target package transaction without network access.
+cp -a "$W/tree/asahi/." "$W/root/asahi/"
+rm -f "$W/root/asahi/SHA256SUMS"
+mkdir -p "$W/root/etc/apt/disabled-sources"
+find "$W/root/etc/apt/sources.list.d" -maxdepth 1 -type f ! -name asahi.list -exec mv -t "$W/root/etc/apt/disabled-sources" {} +
+rm -f "$W/root/etc/apt/sources.list"
+rm -rf "$W/root/var/lib/apt/lists/"* "$W/root/var/cache/apt/archives/"*.deb
+unshare -n chroot "$W/root" apt-get update
+unshare -n chroot "$W/root" apt-get -y --no-install-recommends install "${pkgs[@]}" network-manager wpasupplicant grub-efi-arm64 initramfs-tools sudo iw
+[[ -z $(chroot "$W/root" dpkg --audit) ]]
+cp preseed.cfg "$W/initrd/preseed.cfg"
+cp late.sh "$W/tree/asahi/late.sh"
+(cd "$W/initrd"; find . -print0 | cpio --null -o -H newc | gzip -1 > "$init")
+# Reuse the official ISO boot records and EFI image.
+(cd "$W/tree"; rm -f md5sum.txt; find . -type f ! -name md5sum.txt -print0 | xargs -0 md5sum > md5sum.txt)
+xorriso -indev "$W/$iso" -outdev "$W/remastered.iso" -map "$W/tree" / -boot_image any replay
+xorriso -indev "$W/remastered.iso" -report_el_torito plain > output/boot-report.txt
+xorriso -indev "$W/remastered.iso" -report_system_area plain >> output/boot-report.txt
+xz -T2 -3 -c "$W/remastered.iso" > output/debian-trixie-asahi-arm64.img.xz
+cp lts-run.txt output/
+(cd output; sha256sum *.img.xz lts-run.txt boot-report.txt > SHA256SUMS)
