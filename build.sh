@@ -85,8 +85,24 @@ mkdir -p "$W/verify"
 xorriso -osirrox on -indev "$W/remastered.iso" \
   -extract "$iso_init" "$W/verify/initrd.gz" \
   -extract "$(dirname "$iso_init")/vmlinuz" "$W/verify/vmlinuz"
+echo "Verifying embedded kernel and initramfs"
 cmp "$init" "$W/verify/initrd.gz"
 cmp "$(dirname "$init")/vmlinuz" "$W/verify/vmlinuz"
-xz -T2 -3 -c "$W/remastered.iso" > output/debian-trixie-asahi-arm64.img.xz
+echo "Compressing installer image"
+image=output/debian-trixie-asahi-arm64.img.xz
+xz -v -T2 -3 -c "$W/remastered.iso" > "$image.partial" &
+pid=$!
+while kill -0 "$pid" 2>/dev/null; do
+  sleep 15
+  du -h "$image.partial"
+done
+wait "$pid"
+test -s "$image.partial"
+xz -t "$image.partial"
+mv "$image.partial" "$image"
+ls -lh "$image"
 cp lts-run.txt output/
 (cd output; sha256sum *.img.xz lts-run.txt boot-report.txt original-boot-report.txt > SHA256SUMS)
+
+(cd output; sha256sum -c SHA256SUMS)
+echo "Installer image verified and ready for upload"

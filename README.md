@@ -10,3 +10,6 @@ All image construction runs on the native ARM64 GitHub runner. Set repository Ac
 
 ### v3 ISO remaster correction
 Map only changed files into the original ISO, preserving imported EFI boot nodes. Fail on xorriso SORRY, verify the EFI boot entry and compare the embedded kernel/initramfs. Original and new boot reports are published. Hardware boot remains untested.
+
+## v4
+Compression progress, XZ integrity and explicit image/checksum gates before upload. The previous missing artifact cause remains unconfirmed.
